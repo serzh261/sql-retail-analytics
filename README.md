@@ -1,63 +1,49 @@
 # Retail Sales SQL Analytics
 
-> Advanced SQL analysis of public retail transaction data, demonstrating CTEs, window functions, cohort analysis, and query optimization techniques.
+SQL analysis of a public UK online retail dataset. The goal here was to practice the SQL patterns I use at work (CTEs, window functions, cohort logic) on a dataset I can actually share publicly.
 
-## 📋 Project Overview
+## The Data
 
-This project analyzes the **UCI Online Retail II** dataset — a public dataset containing ~1M transactions from a UK-based online retailer between 2009 and 2011. The goal is to demonstrate enterprise-grade SQL patterns for customer analytics, product performance, and revenue trending.
+I'm using the [Online Retail II dataset](https://archive.ics.uci.edu/dataset/502/online+retail+ii) from UCI. It has about a million transactions from a UK online retailer from 2009 to 2011. Fields are pretty standard: invoice number, stock code, description, quantity, date, unit price, customer ID, and country.
 
-**Business questions answered:**
-- Who are our highest-value customers, and how does their behavior compare to the rest of the base?
-- Which products drive the most revenue, and which are at risk of decline?
-- How do customer cohorts retain over time?
-- Where are we losing revenue month-over-month?
+It's a small enough dataset that you can run it on a laptop, big enough that bad SQL will actually feel slow.
 
-## 🗂️ Dataset
+## What I'm Trying to Answer
 
-- **Source:** [UCI Machine Learning Repository — Online Retail II](https://archive.ics.uci.edu/dataset/502/online+retail+ii)
-- **Records:** ~1,067,371 transactions
-- **Period:** Dec 2009 – Dec 2011
-- **Fields:** InvoiceNo, StockCode, Description, Quantity, InvoiceDate, UnitPrice, CustomerID, Country
+A few questions that come up in any retail or sales analytics conversation:
 
-Setup scripts assume PostgreSQL 14+ but work on most modern SQL engines with minor syntax adjustments.
+1. Who are the highest-value customers, and how are they different from everyone else?
+2. How do customers acquired in a given month retain over the following year?
+3. How is revenue trending month over month, and how much of that is just seasonality?
 
-## 🧰 Tech Stack
+## Tools
 
-- PostgreSQL 14+
-- DBeaver / pgAdmin (for development)
-- Optional: dbt for orchestrating the transformations
+- PostgreSQL 14 (the queries should work in most other databases with minor tweaks)
+- DBeaver for development
+- A laptop and some coffee
 
-## 📁 Repository Structure
+## Files in This Repo
 
-```
-sql-retail-analytics/
-├── README.md
-├── data/
-│   └── load_data.sql            # Loads CSV into staging table
-├── ddl/
-│   ├── 01_schema.sql            # Creates database schema
-│   └── 02_indexes.sql           # Performance indexes
-├── queries/
-│   ├── 01_customer_segmentation_rfm.sql
-│   ├── 02_running_revenue_window.sql
-│   ├── 03_cohort_retention.sql
-│   ├── 04_top_products_by_country.sql
-│   └── 05_month_over_month_analysis.sql
-└── results/
-    └── sample_output.md         # Sample query results with commentary
-```
+| File | What it does |
+|------|--------------|
+| `01_schema.sql` | Creates the table the CSV gets loaded into |
+| `02_customer_rfm_segmentation.sql` | RFM segmentation (Recency, Frequency, Monetary) |
+| `03_cohort_retention.sql` | Monthly cohort retention analysis |
+| `04_month_over_month.sql` | Revenue trends with rolling averages |
 
-## 🔍 Sample Query — Customer RFM Segmentation
+## A Look at the RFM Query
 
-The query below segments customers by **Recency**, **Frequency**, and **Monetary** value using window functions and CTEs. RFM is a classic technique for identifying high-value vs. at-risk customers.
+RFM is one of the more useful customer segmentation techniques. You rank customers on three things: how recently they bought (Recency), how often they buy (Frequency), and how much they spend (Monetary). Then you combine the scores into segments like "Champions" or "At Risk."
+
+The query uses two CTEs. The first aggregates transactions into one row per customer. The second uses `NTILE(5)` to put each customer into a 1-to-5 bucket on each dimension. A `CASE` statement then turns the scores into labels you can actually use:
 
 ```sql
 WITH customer_metrics AS (
     SELECT
         customer_id,
-        MAX(invoice_date)::date                                AS last_purchase_date,
-        COUNT(DISTINCT invoice_no)                             AS frequency,
-        SUM(quantity * unit_price)                             AS monetary_value
+        MAX(invoice_date)::date    AS last_purchase_date,
+        COUNT(DISTINCT invoice_no) AS frequency,
+        SUM(quantity * unit_price) AS monetary_value
     FROM retail.transactions
     WHERE customer_id IS NOT NULL
       AND quantity > 0
@@ -69,9 +55,9 @@ rfm_scored AS (
         last_purchase_date,
         frequency,
         monetary_value,
-        NTILE(5) OVER (ORDER BY last_purchase_date DESC)       AS r_score,
-        NTILE(5) OVER (ORDER BY frequency DESC)                AS f_score,
-        NTILE(5) OVER (ORDER BY monetary_value DESC)           AS m_score
+        NTILE(5) OVER (ORDER BY last_purchase_date DESC) AS r_score,
+        NTILE(5) OVER (ORDER BY frequency DESC)          AS f_score,
+        NTILE(5) OVER (ORDER BY monetary_value DESC)     AS m_score
     FROM customer_metrics
 )
 SELECT
@@ -89,32 +75,28 @@ FROM rfm_scored
 ORDER BY monetary_value DESC;
 ```
 
-## 📊 Key Findings (Sample)
+The thresholds in the `CASE` statement are pretty standard but you'd tune them for your own business.
 
-- **Top 10% of customers** generate approximately **65% of revenue** — a Pareto distribution that should drive retention strategy
-- **"At Risk" segment** (12% of customer base) historically converted at 3x the rate of new customers, suggesting reactivation campaigns are higher-ROI than top-of-funnel spend
-- **November-December seasonality** shows a ~40% lift in average order value, driven primarily by gift-related SKUs
+## Running It Yourself
 
-## ⚡ Performance Notes
+1. Download the dataset from the UCI link above
+2. Run `01_schema.sql` to create the table
+3. Load the CSV (any method works, I usually use `\copy` in psql)
+4. Run the other three SQL files in any order
 
-- The `customer_segmentation_rfm` query runs in **~2.1 seconds** on the full dataset without indexes
-- Adding a composite index on `(customer_id, invoice_date)` reduces runtime to **~0.4 seconds**
-- All queries use CTEs for readability; equivalent subquery-based versions are included in `/queries/optimization-comparison/` for benchmarking
+## Things I Learned or Practiced
 
-## 🚀 Getting Started
+- Window functions, especially `NTILE` for percentile bucketing and `LAG` for prior-period comparisons
+- Writing cohort analysis without a crosstab function (just `CASE` inside aggregates)
+- Using `DATE_TRUNC` consistently so monthly grouping doesn't get weird at month boundaries
+- Keeping queries readable with CTEs instead of nesting subqueries five deep
 
-1. Download the dataset from the UCI link above and place the CSV in `/data/`
-2. Run `ddl/01_schema.sql` and `ddl/02_indexes.sql` to set up the schema
-3. Run `data/load_data.sql` to import transactions
-4. Execute queries in `/queries/` in order, or pick the ones relevant to your analysis
+## To Do
 
-## 📝 What This Project Demonstrates
-
-- Advanced SQL: **CTEs**, **window functions** (`NTILE`, `ROW_NUMBER`, `LAG`/`LEAD`), conditional aggregation
-- **Cohort analysis** patterns
-- **Query optimization** with indexes and execution plan analysis
-- Clean, **production-style code organization** with separation of DDL, transformations, and analysis
+- Add a results folder with output samples
+- Add an indexed vs non-indexed version of the RFM query for a runtime comparison
+- Try porting it to Snowflake to see what changes
 
 ---
 
-*Part of my analytics portfolio. See more at [github.com/serzh261](https://github.com/serzh261)*
+More projects at [github.com/serzh261](https://github.com/serzh261).
